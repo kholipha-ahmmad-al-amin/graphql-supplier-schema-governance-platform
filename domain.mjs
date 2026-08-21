@@ -1,0 +1,14 @@
+export class SchemaError extends Error { constructor(code, message) { super(message); this.code = code; } }
+const requireRole = (actor, role) => { if (actor.role !== role) throw new SchemaError('FORBIDDEN', 'The actor is not authorized for this GraphQL schema transition.'); };
+export function createSchemaRegistry() {
+  const schemas = new Map(); const audit = [];
+  const record = (action, schemaId, actor, detail = {}) => audit.push({ id: `AUD-${audit.length + 1}`, action, schemaId, actor, detail, at: new Date().toISOString() });
+  const get = id => { const schema = schemas.get(id); if (!schema) throw new SchemaError('NOT_FOUND', 'The supplier GraphQL schema was not found.'); return schema; };
+  return {
+    define(actor, input) { requireRole(actor, 'schema-engineer'); if (!/^GQL-[A-Z0-9]{3,}$/.test(input.id || '') || !input.supplier || input.supplier.trim().length < 3 || !input.version || !Array.isArray(input.types) || input.types.length === 0) throw new SchemaError('VALIDATION', 'Identifier, supplier, version, and schema types are required.'); if (schemas.has(input.id)) throw new SchemaError('CONFLICT', 'The GraphQL schema identifier already exists.'); const schema = { id: input.id, supplier: input.supplier.trim(), version: input.version, types: [...input.types], state: 'defined', resolverReview: null }; schemas.set(schema.id, schema); record('schema.defined', schema.id, actor.id); return { ...schema }; },
+    review(actor, id, evidence) { requireRole(actor, 'resolver-governor'); const schema = get(id); if (schema.state !== 'defined') throw new SchemaError('CONFLICT', 'Only defined GraphQL schemas can complete resolver review.'); if (!evidence || evidence.trim().length < 25) throw new SchemaError('VALIDATION', 'Resolver review evidence must be at least 25 characters.'); schema.state = 'reviewed'; schema.resolverReview = { by: actor.id, evidence: evidence.trim() }; record('schema.reviewed', id, actor.id); return { ...schema }; },
+    publish(actor, id) { requireRole(actor, 'schema-operator'); const schema = get(id); if (schema.state !== 'reviewed') throw new SchemaError('CONFLICT', 'Only reviewed GraphQL schemas can be published.'); schema.state = 'published'; record('schema.published', id, actor.id); return { ...schema }; },
+    retire(actor, id, fieldName, reason) { requireRole(actor, 'schema-operator'); const schema = get(id); if (schema.state !== 'published') throw new SchemaError('CONFLICT', 'Only published GraphQL schemas can retire fields.'); if (!fieldName || !reason || reason.trim().length < 12) throw new SchemaError('VALIDATION', 'A field name and detailed retirement reason are required.'); schema.state = 'field-retired'; record('schema.field-retired', id, actor.id, { fieldName, reason: reason.trim() }); return { ...schema }; },
+    get: id => ({ ...get(id) }), audit: () => audit.map(item => ({ ...item })), count: () => schemas.size
+  };
+}

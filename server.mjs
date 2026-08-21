@@ -1,0 +1,11 @@
+import express from 'express'; import { createSchemaRegistry, SchemaError } from './domain.mjs';
+const registry = createSchemaRegistry(); const app = express(); app.use(express.json()); const actor = req => ({ id: req.header('x-actor-id') || 'anonymous', role: req.header('x-role') || 'anonymous' });
+const handle = (response, work) => { try { response.json(work()); } catch (error) { const status = error instanceof SchemaError ? ({ VALIDATION: 400, FORBIDDEN: 403, NOT_FOUND: 404, CONFLICT: 409 }[error.code] || 500) : 500; response.status(status).json({ error: error.code || 'INTERNAL_ERROR', message: error.message }); } };
+app.get('/health', (_, response) => response.json({ status: 'ok', service: 'graphql-supplier-schema-governance', schemas: registry.count() }));
+app.post('/schemas', (request, response) => handle(response, () => registry.define(actor(request), request.body)));
+app.post('/schemas/:id/review', (request, response) => handle(response, () => registry.review(actor(request), request.params.id, request.body.evidence)));
+app.post('/schemas/:id/publish', (request, response) => handle(response, () => registry.publish(actor(request), request.params.id)));
+app.post('/schemas/:id/retire-field', (request, response) => handle(response, () => registry.retire(actor(request), request.params.fieldName, request.body.reason)));
+app.get('/schemas/:id', (request, response) => handle(response, () => registry.get(request.params.id)));
+app.get('/audit-events', (_, response) => response.json({ events: registry.audit() }));
+app.listen(Number(process.env.SCHEMA_PORT || 25200), '0.0.0.0', () => console.log('supplier GraphQL schema governance service ready'));
